@@ -15,10 +15,10 @@ LABEL_PATTERNS = [
 
 
 def ensure_dataset(cfg, with_images=False):
-    """Make sure the dataset is in cfg["data_dir"] and return that path.
+    """The dataset is in cfg["data_dir"] and return that path.
 
-    with_images=False: labels and tweet text only (about 30 MB, seconds).
-    with_images=True:  also the ~18k images (about 2 GB, a few minutes).
+    If --> with_images=False: labels and tweet text only (about 30 MB, seconds).
+       --> with_images=True:  also the ~18k images (about 2 GB, a few minutes).
     """
     root = cfg["data_dir"]
     marker = os.path.join(root, ".done_images" if with_images else ".done_labels")
@@ -33,8 +33,7 @@ def ensure_dataset(cfg, with_images=False):
         allow_patterns=None if with_images else LABEL_PATTERNS,
     )
 
-    # Markers are written only after a complete download, so an interrupted
-    # download is simply resumed on the next call.
+    # Markers are written only after a complete download, so an interrupted download is simply resumed on the next call.
     open(marker, "w").close()
     if with_images:
         open(os.path.join(root, ".done_labels"), "w").close()
