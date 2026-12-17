@@ -1,8 +1,8 @@
 seed: 42
 hf_dataset: quanml0703/CrisisMMD_v2
 data_dir: /content/data/CrisisMMD_v2
-drive_dir: /content/drive/MyDrive/ML2_group12
-splits_dir: /content/drive/MyDrive/ML2_group12/data_cache/splits
+drive_dir: "/content/drive/MyDrive/ML_Natural Disaster Project"
+splits_dir: "/content/drive/MyDrive/ML_Natural Disaster Project/data_cache/splits"
 image_size: 224
 labels:
   text: y_text
