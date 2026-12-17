@@ -55,6 +55,20 @@ ML_Natural-Disaster-Project/
 **Rule of thumb:** code that is reused, trains, predicts or computes a metric goes in `src/crisis/`.
 Notebooks only call those functions, print tables and draw figures.
 
+
+**About the `__init__.py` files:** they are empty on purpose. Do not delete them.
+
+- An `__init__.py` marks a **folder** as a Python package, so its `.py` files can be imported:
+  `from crisis.data.download import ensure_dataset` works because `src/crisis/` and
+  `src/crisis/data/` each contain one.
+- They need no content. An empty file is enough.
+- Without them, `pip install -e .` (see `pyproject.toml`) does not find the package, and empty
+  folders such as `models/`, `routing/` and `eval/` disappear from git (git does not store empty folders).
+- **When you add a new folder with code under `src/crisis/`**, also add an empty `__init__.py`
+  to it (for example `src/crisis/calibration/__init__.py`). Plain `.py` files need nothing extra.
+- Folders outside `src/` (`notebooks/`, `configs/`, `scripts/`, `data/`) do not need one,
+  because nothing is imported from them.
+
 ---
 
 ## 2. Where things live
