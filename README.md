@@ -1,4 +1,3 @@
-# ML Natural Disaster Project
 # Staged Multimodal Disaster Information Retrieval (CrisisMMD v2.0)
 
 Machine Learning II project, Group 12, University of Twente.
