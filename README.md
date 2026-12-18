@@ -40,8 +40,10 @@ ML_Natural-Disaster-Project/
 │   ├── __init__.py                # marks the folder as a package (every subfolder has one too)
 │   ├── data/
 │   │   ├── download.py            # ensure_dataset(): labels from Hugging Face, images from the Drive backup
-│   │   ├── dataset.py             # load_raw(), add_labels(), load_split()  <- LARS (section 6)
-│   │   └── splits.py              # make_splits(), save_splits()            <- LARS (section 6)
+│   │   ├── dataset.py             # load_raw(), add_labels(), load_split()
+│   │   ├── preprocess.py          # text cleaning and cross-event duplicate handling
+│   │   ├── splits.py              # make_splits(), save_splits()
+│   │   └── weights.py             # class weights from training labels
 │   ├── models/                    # (empty for now) one file per model: TF-IDF + LR, DistilBERT, ResNet-18, CLIP
 │   ├── routing/                   # (empty for now) routing policy and cost model
 │   └── eval/                      # (empty for now) metrics: F1, Macro-F1, ECE
@@ -259,7 +261,7 @@ and every model notebook import them.
 |---|---|---|
 | reads the 7 TSV files into one table and adds the `event` column | `src/crisis/data/dataset.py` | `load_raw(root)` |
 | creates the labels `y_text`, `y_image`, `y_info` | `src/crisis/data/dataset.py` | `add_labels(df)` |
-| cleans text, handles missing images or other preprocessing (if you have it) | `src/crisis/data/dataset.py`, or a new file `src/crisis/data/preprocess.py` if it is long | your own names |
+| cleans text and handles cross-event duplicates | `src/crisis/data/preprocess.py` | `add_clean_text()`, `drop_cross_event_duplicates()` |
 | splits the rows into train / val / test by event | `src/crisis/data/splits.py` | `make_splits(df, cfg)` |
 | writes the split files | `src/crisis/data/splits.py` | `save_splits(splits, out_dir)` |
 | reads one split back (used by all other notebooks) | `src/crisis/data/dataset.py` | `load_split(name, cfg)` |
@@ -288,7 +290,7 @@ def load_split(name, cfg):
 # src/crisis/data/splits.py
 def make_splits(df, cfg):
     """Return {"train": df_train, "val": df_val, "test": df_test}.
-    Split by event, keep all images of one tweet_id in the same split, use cfg["seed"]."""
+    Split by event and keep all images of a tweet_id in the same split."""
 
 def save_splits(splits, out_dir):
     """Create out_dir if needed and write <out_dir>/<name>.parquet for each split."""
@@ -374,23 +376,33 @@ def save_splits(splits, out_dir):
 
 ### Split method
 
-_TODO (Lars): which events are in train / val / test, how tweets with
-several images are handled, seed, and the number of rows per split._
+- **Event-based:** entire disasters belong to a single split, so test events are unseen during training and tuning.
+  - Train: `hurricane_harvey`, `hurricane_irma`, `california_wildfires`, `mexico_earthquake`
+  - Validation (also used for calibration): `srilanka_floods`, `iraq_iran_earthquake`
+  - Test: `hurricane_maria`
+- These assignments are configured in `configs/default.yaml` under `split`; they are deterministic and do not use `seed`.
+- Every image row for a `tweet_id` stays in the event's split.
+- Rows whose cleaned tweet text occurs in multiple events are removed before splitting to prevent leakage. Repeated text within one event is retained.
+- The final row counts depend on cross-event duplicate removal and are printed by `python scripts/make_splits.py` when the splits are generated.
 
 ### Columns of the split files
 
 | Column | Type | Description |
 |---|---|---|
-| `tweet_id` | int | _TODO_ |
-| `image_id` | str | _TODO_ |
-| `event` | str | _TODO_ |
-| `tweet_text` | str | _TODO_ |
-| `image_path` | str | relative to the dataset root (`cfg["data_dir"]`) |
-| `y_text` | int 0/1 | text informativeness (TF-IDF, DistilBERT) |
-| `y_image` | int 0/1 | image informativeness (ResNet-18) |
-| `y_info` | int 0/1 | `y_text OR y_image` (CLIP, final pipeline evaluation) |
+| `tweet_id` | int64 | Tweet ID; a tweet may have several image rows. |
+| `image_id` | str | Image ID, typically `<tweet_id>_<n>`. |
+| `event` | str | Disaster name derived from the source TSV filename. |
+| `tweet_text` | str | Original tweet text, for inspection. |
+| `text_clean` | str | Cleaned text: URL/mention placeholders, retweet prefix removed, hashtag words retained. |
+| `image_path` | str | Relative to the dataset root (`cfg["data_dir"]`). |
+| `y_text` | int 0/1 | Text informativeness (1 = informative); target for text models. |
+| `y_image` | int 0/1 | Image informativeness (1 = informative); target for image models. |
+| `y_info` | int 0/1 | `y_text OR y_image`; target for CLIP and final pipeline evaluation. |
+| `disagree` | int 0/1 | 1 when `y_text` and `y_image` differ; for analysis only, not a model input. |
+| `severity` | nullable Int64 (0/1/2) | Little/no, mild or severe damage; NA where no severity label exists. |
+| `text_info_conf`, `image_info_conf` | numeric | Annotator agreement confidence; analysis/optional filtering only. |
 
-_TODO (data-split owner): add or correct columns so the table matches your files._
+Class weights should be computed from the training split only with `crisis.data.weights.class_weights`.
 
 ---
 
