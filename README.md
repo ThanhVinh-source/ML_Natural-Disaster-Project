@@ -404,6 +404,62 @@ def save_splits(splits, out_dir):
 
 Class weights should be computed from the training split only with `crisis.data.weights.class_weights`.
 
+### Prediction files (for calibration and routing)
+
+Every informativeness model saves its predictions in **one file** on the shared Drive.
+Calibration and the routing pipeline only read these files, so nobody has to rerun another person's model.
+
+| Model | Trains on | File (`{cfg["drive_dir"]}/preds/...`) |
+|---|---|---|
+| TF-IDF + LR | `y_text` | `tfidf_lr.parquet` |
+| DistilBERT | `y_text` | `distilbert.parquet` |
+| ResNet-18 | `y_image` | `resnet18.parquet` |
+| CLIP | `y_info` | `clip.parquet` |
+| Final pipeline evaluation | `y_info` | — |
+
+| Column | Type | Description |
+|---|---|---|
+| `tweet_id` | int64 | From the split file. |
+| `image_id` | str | From the split file. One row per `image_id`. |
+| `split` | str | `val` (used for calibration) and `test` (final results). `train` is optional. |
+| `p` | float | P(informative), the probability of class 1. Raw model output, **not calibrated**: calibration is done once, the same way for every model. |
+| `cost_ms` | float | Inference time per row in milliseconds (see below). |
+
+Rules:
+
+- Use exactly the rows returned by `load_split`: no filtering, no reordering needed.
+  Text models repeat a tweet's `p` for each of its images.
+- No label column: join with the split files on `tweet_id` and `image_id` to get `y_text`, `y_image`, `y_info`.
+- Measure `cost_ms` the same way for every model: on a Colab **T4** runtime, run a few warm-up batches,
+  time each batch of `predict_proba` with `time.perf_counter()` (call `torch.cuda.synchronize()` before reading
+  the clock on GPU), and divide by the batch size. Write the device and batch size in your notebook.
+
+Save (at the end of your model notebook, after the three starting cells):
+
+```python
+import os
+import pandas as pd
+from crisis.data.dataset import load_split
+
+MODEL = "distilbert"   # tfidf_lr, distilbert, resnet18 or clip
+rows = []
+for split in ["val", "test"]:
+    df = load_split(split, cfg)
+    p = ...         # model.predict_proba(df): P(informative) per row
+    cost_ms = ...   # measured inference time per row (ms)
+    rows.append(pd.DataFrame({"tweet_id": df["tweet_id"], "image_id": df["image_id"],
+                              "split": split, "p": p, "cost_ms": cost_ms}))
+os.makedirs(f'{cfg["drive_dir"]}/preds', exist_ok=True)
+pd.concat(rows, ignore_index=True).to_parquet(f'{cfg["drive_dir"]}/preds/{MODEL}.parquet', index=False)
+```
+
+Read and join with the labels:
+
+```python
+preds = pd.read_parquet(f'{cfg["drive_dir"]}/preds/distilbert.parquet')
+test = load_split("test", cfg).merge(preds[preds["split"] == "test"], on=["tweet_id", "image_id"], validate="one_to_one")
+```
+
 ---
 
 ## 8. Troubleshooting
