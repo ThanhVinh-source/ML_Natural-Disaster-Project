@@ -8,3 +8,7 @@ labels:
   text: y_text
   image: y_image
   final: y_info
+split:
+  train_events: [hurricane_harvey, hurricane_irma, california_wildfires, mexico_earthquake]
+  val_events: [srilanka_floods, iraq_iran_earthquake]
+  test_events: [hurricane_maria]
