@@ -12,7 +12,7 @@ from sklearn.metrics import f1_score, precision_score, recall_score
 def to_pred(proba):
     """Turn probabilities into predicted classes.
     - Informative (one number per row): 1 if the probability is 0.5 or higher, else 0
-    - Severity (three numbers per row): the class with the highest probabilituy (0 = little/none, 1 = mild, 2 = severe).
+    - Severity (three numbers per row): the class with the highest probability (0 = little/none, 1 = mild, 2 = severe).
     """
     proba = np.asarray(proba)
     return proba.argmax(axis=1) if proba.ndim == 2 else (proba >= 0.5).astype(int)
