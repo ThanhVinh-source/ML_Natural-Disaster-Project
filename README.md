@@ -42,18 +42,25 @@ ML_Natural-Disaster-Project/
 │   ├── data/
 │   │   ├── download.py            # ensure_dataset(): labels from Hugging Face, images from the Drive backup
 │   │   ├── dataset.py             # load_raw(), add_labels(), load_split()
+│   │   ├── folds.py               # [SHARED] cv_predict(): cross-validation by event, to choose settings and train the routing
 │   │   ├── preprocess.py          # text cleaning and cross-event duplicate handling
 │   │   ├── splits.py              # make_splits(), save_splits(): event-based split
 │   │   └── weights.py             # class weights from training labels
 │   ├── models/                    # (empty for now) one file per model: TF-IDF + LR, DistilBERT, ResNet-18, CLIP
 │   ├── routing/                   # (empty for now) routing policy and cost model
-│   └── eval/                      # (empty for now) metrics: F1, Macro-F1, ECE
+│   └── eval/                      # [SHARED] used by every model, so that results are comparable
+│       ├── metrics.py             # [SHARED] pick_best(), informative_report(), group_report(), calibration_error()
+│       └── preds.py               # [SHARED] save_preds(): predictions to Drive; measure_cost_ms(): ms per row
 ├── scripts/
 │   └── make_splits.py             # rebuilds the split files with one command (see section 6.3)
 ├── reports/figures/               # final PNG figures for the poster and report
 ├── data/                          # local data only, ignored by git
 └── outputs/                       # local outputs only, ignored by git
 ```
+
+**Files marked `[SHARED]` are used by every model.** Import them instead of writing your own version,
+so that all models are trained, scored and saved in the same way. If you need to change one, tell the team
+first and open a Pull Request, because the change affects everyone's results.
 
 **Rule of thumb:** code that is reused, trains, predicts or computes a metric goes in `src/crisis/`.
 Notebooks only call those functions, print tables and draw figures.
@@ -308,7 +315,7 @@ from crisis.data.dataset import load_split
 train, val, test = (load_split(name, cfg) for name in ("train", "val", "test"))
 ```
 
-- **Train** on `train`, choose hyperparameters and calibrate on `val`, and use `test` only for final results.
+- **Choose settings** (epochs, C values) with `cv_predict` on `train`, calibrate on `val`, and use `test` only for final results.
 - **Text models** use `text_clean` (or `tweet_text`, the raw text); write in your notebook which one.
 - **Image models** open `os.path.join(cfg["data_dir"], row.image_path)` after `ensure_dataset(cfg, with_images=True)`.
 - **Class-balanced losses** (severity stage): compute weights on the training split only:
@@ -413,8 +420,9 @@ Calibration and the routing pipeline only read these files, so nobody has to rer
 |---|---|---|
 | `tweet_id` | int64 | From the split file. |
 | `image_id` | str | From the split file. One row per `image_id`. |
-| `split` | str | `val` (used for calibration) and `test` (final results). `train` is optional. |
-| `p` | float | P(informative), the probability of class 1. Raw model output, **not calibrated**: calibration is done once, the same way for every model. |
+| `split` | str | `train` (cross-validated predictions from `cv_predict`, used to train the routing), `val` (used for calibration) and `test` (final results). |
+| `p` | float | P(informative), the probability of class 1. **Not calibrated**: calibration is done once, the same way for every model. |
+| `p0`, `p1`, `p2` | float | Severity models only, instead of `p`: probability of little/none, mild and severe damage. |
 | `cost_ms` | float | Inference time per row in milliseconds (see below). |
 
 Rules:
@@ -422,32 +430,37 @@ Rules:
 - Use exactly the rows returned by `load_split`: no filtering, no reordering needed.
   Text models repeat a tweet's `p` for each of its images.
 - No label column: join with the split files on `tweet_id` and `image_id` to get `y_text`, `y_image`, `y_info`.
-- Measure `cost_ms` the same way for every model: on a Colab **T4** runtime, run a few warm-up batches,
-  time each batch of `predict_proba` with `time.perf_counter()` (call `torch.cuda.synchronize()` before reading
-  the clock on GPU), and divide by the batch size. Write the device and batch size in your notebook.
+- `train` predictions must come from `cv_predict`, never from a model predicting its own training rows.
+- Measure `cost_ms` with `measure_cost_ms` on a Colab **T4** runtime, from the raw text or image file to the probability.
+  Write the device and batch size in your notebook.
 
-Save (at the end of your model notebook, after the three starting cells):
+Choose the setting and save (in your model notebook, after the three starting cells):
 
 ```python
-import os
-import pandas as pd
 from crisis.data.dataset import load_split
+from crisis.data.folds import cv_predict
+from crisis.eval.metrics import pick_best
+from crisis.eval.preds import measure_cost_ms, save_preds
 
-MODEL = "distilbert"   # tfidf_lr, distilbert, resnet18 or clip
-rows = []
-for split in ["val", "test"]:
-    df = load_split(split, cfg)
-    p = ...         # model.predict_proba(df): P(informative) per row
-    cost_ms = ...   # measured inference time per row (ms)
-    rows.append(pd.DataFrame({"tweet_id": df["tweet_id"], "image_id": df["image_id"],
-                              "split": split, "p": p, "cost_ms": cost_ms}))
-os.makedirs(f'{cfg["drive_dir"]}/preds', exist_ok=True)
-pd.concat(rows, ignore_index=True).to_parquet(f'{cfg["drive_dir"]}/preds/{MODEL}.parquet', index=False)
+train, val, test = (load_split(name, cfg) for name in ("train", "val", "test"))
+
+# train_and_predict(train_df, heldout_df) is written for each model (see folds.py)
+candidates = cv_predict(train, train_and_predict)               # one array per setting
+best = pick_best(train, candidates, names, "y_image")           # names: your settings; use your model's label
+
+# retrain on all of train with the best setting, then predict val and test
+p_val, p_test = ..., ...
+cost_ms = measure_cost_ms(predict, test)                        # predict(batch_df) returns the probabilities
+
+save_preds("resnet18", {"train": (train, candidates[best]),
+                        "val": (val, p_val),
+                        "test": (test, p_test)}, cost_ms, cfg)
 ```
 
 Read and join with the labels:
 
 ```python
+import pandas as pd
 preds = pd.read_parquet(f'{cfg["drive_dir"]}/preds/distilbert.parquet')
 test = load_split("test", cfg).merge(preds[preds["split"] == "test"], on=["tweet_id", "image_id"], validate="one_to_one")
 ```
